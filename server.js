@@ -1,9 +1,10 @@
+// #server.js
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
 require('dotenv').config();
 
-const songsRouter = require('./routes/songs');
+const { router: songsRouter, ensureBuckets } = require('./routes/songs'); // <-- CHANGED: Destructuring the export
 const authRouter = require('./routes/auth');
 
 const app = express();
@@ -15,7 +16,7 @@ app.use(express.json({ limit: '50mb' }));
 
 /* ── API Routes ── */
 app.use('/api/auth', authRouter);
-app.use('/api/songs', songsRouter);
+app.use('/api/songs', songsRouter); // <-- CHANGED: Now this is just the router function, not the object
 
 /* ── Serve Frontend ── */
 app.use(express.static(path.join(__dirname, 'public')));
@@ -37,6 +38,11 @@ app.use((err, _req, res, _next) => {
   }
 
   res.status(500).json({ error: 'Internal server error' });
+});
+
+/* ── Start ── */
+ensureBuckets().catch((err) => {
+  console.warn('[Storage] Bucket init warning:', err.message);
 });
 
 app.listen(PORT, () => {
