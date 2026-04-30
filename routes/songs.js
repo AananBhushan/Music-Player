@@ -12,13 +12,31 @@ const router = express.Router();
 const SONGS_BUCKET = 'songs';
 const THUMBS_BUCKET = 'thumbnails';
 
+/* ── Guaranteed MIME Types ── */
+const AUDIO_MIME_MAP = {
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.aac': 'audio/aac',
+  '.m4a': 'audio/mp4',
+  '.webm': 'audio/webm',
+};
+const IMAGE_MIME_MAP = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webm',
+  '.gif': 'image/gif',
+};
+
 /* ── Memory Storage ── */
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 50 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
-    const audioExts = ['.mp3', '.wav', '.ogg', '.flac', '.aac', '.m4a', '.webm'];
-    const imageExts = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
+    const audioExts = Object.keys(AUDIO_MIME_MAP);
+    const imageExts = Object.keys(IMAGE_MIME_MAP);
     const ext = path.extname(file.originalname).toLowerCase();
     const allowed = file.fieldname === 'thumbnail' ? imageExts : audioExts;
     cb(null, allowed.includes(ext));
@@ -40,13 +58,11 @@ async function ensureBuckets() {
     const isPublic = existing.get(name);
 
     if (!existing.has(name)) {
-      /* Bucket doesn't exist -> Create it as public */
       const { error } = await supabaseAdmin.storage.createBucket(name, { public: true });
       if (error) console.warn(`  ⚠ Create "${name}": ${error.message}`);
       else console.log(`  ✓ Created public bucket "${name}"`);
       
     } else if (!isPublic) {
-      /* Bucket exists but is PRIVATE -> Force update to PUBLIC */
       const { error } = await supabaseAdmin.storage.updateBucket(name, { public: true });
       if (error) console.warn(`  ⚠ Update "${name}": ${error.message}`);
       else console.log(`  ✓ Updated "${name}" from private to public`);
@@ -123,22 +139,29 @@ router.post(
 
       if (!metaTitle) metaTitle = path.parse(songFile.originalname).name;
 
-      const songExt = path.extname(songFile.originalname);
+      /* Upload song - FORCE correct MIME type based on extension */
+      const songExt = path.extname(songFile.originalname).toLowerCase();
       const songFilename = `${uuidv4()}${songExt}`;
       const songPath = await uploadToStorage(
-        SONGS_BUCKET, req.user.id, songFilename,
-        songFile.buffer, songFile.mimetype
+        SONGS_BUCKET, 
+        req.user.id, 
+        songFilename,
+        songFile.buffer, 
+        AUDIO_MIME_MAP[songExt] || 'audio/mpeg' // <-- FORCED MIME TYPE
       );
       const songUrl = getPublicUrl(SONGS_BUCKET, songPath);
 
       let thumbUrl = null;
       let thumbPath = null;
       if (thumbFile?.buffer && thumbFile.size > 0) {
-        const thumbExt = path.extname(thumbFile.originalname);
+        const thumbExt = path.extname(thumbFile.originalname).toLowerCase();
         const thumbFilename = `${uuidv4()}${thumbExt}`;
         thumbPath = await uploadToStorage(
-          THUMBS_BUCKET, req.user.id, thumbFilename,
-          thumbFile.buffer, thumbFile.mimetype
+          THUMBS_BUCKET, 
+          req.user.id, 
+          thumbFilename,
+          thumbFile.buffer, 
+          IMAGE_MIME_MAP[thumbExt] || 'image/jpeg' // <-- FORCED MIME TYPE
         );
         thumbUrl = getPublicUrl(THUMBS_BUCKET, thumbPath);
       }
@@ -176,7 +199,6 @@ router.get('/', async (_req, res) => {
       .from('songs')
       .select('*')
       .order('created_at', { ascending: false });
-
     if (error) throw error;
     res.json(data || []);
   } catch (err) {
@@ -190,14 +212,12 @@ router.get('/search', async (req, res) => {
   try {
     const q = req.query.q?.trim();
     if (!q) return res.json([]);
-
     const safe = esc(q);
     const { data, error } = await supabaseAdmin
       .from('songs')
       .select('*')
       .or(`title.ilike.%${safe}%,artist.ilike.%${safe}%`)
       .order('created_at', { ascending: false });
-
     if (error) throw error;
     res.json(data || []);
   } catch (err) {
