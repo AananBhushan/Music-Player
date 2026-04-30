@@ -81,13 +81,14 @@ router.post(
 
       if (!metaTitle) metaTitle = path.parse(songFile.originalname).name;
 
-      const { data, error } = await supabase
+            /* Insert into database — use supabaseAdmin to bypass RLS */
+      const { data, error } = await supabaseAdmin
         .from('songs')
         .insert({
           title: metaTitle,
           artist: metaArtist,
-          file_url: songFile.filename,
-          thumbnail_url: thumbFile?.filename || null,
+          file_url: songUrl,
+          thumbnail_url: thumbUrl,
           duration,
           user_id: req.user.id,
         })
