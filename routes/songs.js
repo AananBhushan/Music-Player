@@ -4,7 +4,7 @@ const multer = require('multer');
 const path = require('path');
 const { v4: uuidv4 } = require('uuid');
 const { parseBuffer } = require('music-metadata');
-const { supabaseAdmin } = require('../config/supabase'); // ONLY importing admin client now
+const { supabaseAdmin } = require('../config/supabase');
 const authMiddleware = require('../middleware/auth');
 
 const router = express.Router();
@@ -28,30 +28,32 @@ const upload = multer({
 /* ── Bucket helpers ── */
 
 async function ensureBuckets() {
-  const { data: buckets } = await supabaseAdmin.storage.listBuckets();
-  const names = new Set(buckets?.map((b) => b.name) || []);
-
-  if (!names.has(SONGS_BUCKET)) {
-    const { error } = await supabaseAdmin.storage.createBucket(SONGS_BUCKET, {
-      public: true,
-      fileSizeLimit: 52428800,
-      allowedMimeTypes: [
-        'audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/flac',
-        'audio/aac', 'audio/mp4', 'audio/webm',
-      ],
-    });
-    if (!error) console.log(`  ✓ Created storage bucket "${SONGS_BUCKET}"`);
-    else console.warn(`  ⚠ Bucket "${SONGS_BUCKET}": ${error.message}`);
+  const { data: buckets, error: listError } = await supabaseAdmin.storage.listBuckets();
+  if (listError) {
+    console.warn('[Storage] Cannot list buckets:', listError.message);
+    return;
   }
 
-  if (!names.has(THUMBS_BUCKET)) {
-    const { error } = await supabaseAdmin.storage.createBucket(THUMBS_BUCKET, {
-      public: true,
-      fileSizeLimit: 10485760,
-      allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
-    });
-    if (!error) console.log(`  ✓ Created storage bucket "${THUMBS_BUCKET}"`);
-    else console.warn(`  ⚠ Bucket "${THUMBS_BUCKET}": ${error.message}`);
+  const existing = new Map(buckets?.map(b => [b.name, b.public]) || []);
+
+  for (const name of [SONGS_BUCKET, THUMBS_BUCKET]) {
+    const isPublic = existing.get(name);
+
+    if (!existing.has(name)) {
+      /* Bucket doesn't exist -> Create it as public */
+      const { error } = await supabaseAdmin.storage.createBucket(name, { public: true });
+      if (error) console.warn(`  ⚠ Create "${name}": ${error.message}`);
+      else console.log(`  ✓ Created public bucket "${name}"`);
+      
+    } else if (!isPublic) {
+      /* Bucket exists but is PRIVATE -> Force update to PUBLIC */
+      const { error } = await supabaseAdmin.storage.updateBucket(name, { public: true });
+      if (error) console.warn(`  ⚠ Update "${name}": ${error.message}`);
+      else console.log(`  ✓ Updated "${name}" from private to public`);
+      
+    } else {
+      console.log(`  ✓ Bucket "${name}" is public and ready`);
+    }
   }
 }
 
@@ -81,7 +83,6 @@ function extractStoragePath(publicUrl) {
   return match ? match[1] : null;
 }
 
-/* ── Escape LIKE wildcards ── */
 function esc(str) {
   return str.replace(/[%_\\]/g, '\\$&');
 }
@@ -142,7 +143,6 @@ router.post(
         thumbUrl = getPublicUrl(THUMBS_BUCKET, thumbPath);
       }
 
-      /* >>> USING supabaseAdmin TO BYPASS RLS <<< */
       const { data, error } = await supabaseAdmin
         .from('songs')
         .insert({
@@ -172,7 +172,6 @@ router.post(
 /* ── Get All Songs ── */
 router.get('/', async (_req, res) => {
   try {
-    /* >>> USING supabaseAdmin TO BYPASS RLS <<< */
     const { data, error } = await supabaseAdmin
       .from('songs')
       .select('*')
@@ -193,7 +192,6 @@ router.get('/search', async (req, res) => {
     if (!q) return res.json([]);
 
     const safe = esc(q);
-    /* >>> USING supabaseAdmin TO BYPASS RLS <<< */
     const { data, error } = await supabaseAdmin
       .from('songs')
       .select('*')
@@ -211,7 +209,6 @@ router.get('/search', async (req, res) => {
 /* ── Delete Song ── */
 router.delete('/:id', authMiddleware, async (req, res) => {
   try {
-    /* >>> USING supabaseAdmin TO BYPASS RLS <<< */
     const { data: song, error } = await supabaseAdmin
       .from('songs')
       .select('*')
