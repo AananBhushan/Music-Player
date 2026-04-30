@@ -128,7 +128,14 @@ const Player = (() => {
   audio.addEventListener('ended', () => next());
   audio.addEventListener('loadedmetadata', () => emit('change'));
   audio.addEventListener('error', () => {
-    toast('Failed to load audio', 'error');
+    const err = audio.error;
+    let msg = 'Failed to load audio';
+    if (err?.message?.includes('no supported source') || err?.code === 4) {
+      msg = 'Audio file is missing, corrupted, or the link is broken.';
+    } else if (err?.code === 3) {
+      msg = 'Network error loading audio.';
+    }
+    toast(msg, 'error');
     isPlaying = false;
     emit('change');
   });
