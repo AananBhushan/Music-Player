@@ -1,19 +1,21 @@
-/* ── Audio Player Controller ── */
+// #public/js/player.js
 const Player = (() => {
   const audio = new Audio();
   audio.preload = 'metadata';
+  /* CRITICAL: Required to play audio from external domains like Supabase */
+  audio.crossOrigin = 'anonymous'; 
 
   let queue = [];
   let currentIndex = -1;
   let currentSong = null;
   let isPlaying = false;
   let isShuffled = false;
-  let repeatMode = 0; // 0=off, 1=all, 2=one
+  let repeatMode = 0;
   let volume = 0.7;
+  let _prevVol = 0.7;
 
   audio.volume = volume;
 
-  /* ── State getter ── */
   function getState() {
     const duration = audio.duration || 0;
     const currentTime = audio.currentTime || 0;
@@ -31,23 +33,36 @@ const Player = (() => {
     };
   }
 
-  /* ── Controls ── */
   function playSong(song, songQueue, index) {
     currentSong = song;
     queue = songQueue || [song];
     currentIndex = index ?? 0;
 
-    audio.src = API.streamUrl(song.id);
+    const url = song.file_url;
+    
+    /* Debug: Log the exact URL so you can see it in browser console */
+    console.log('[Player] Attempting to play:', url);
+
+    if (!url) {
+      console.error('[Player] No file_url found on song object:', song);
+      toast('Song has no audio file attached.', 'error');
+      return;
+    }
+
+    audio.src = url;
     audio.load();
 
     audio.play().then(() => {
       isPlaying = true;
       emit('change');
     }).catch((err) => {
-      console.warn('Autoplay blocked:', err);
+      console.warn('[Player] Autoplay blocked or failed:', err.message);
       isPlaying = false;
       emit('change');
-      toast('Click play to start', 'info');
+      /* Only show toast if it's actually an error, not just browser autoplay policy */
+      if (!err.message.includes('play()') && !err.message.includes('user gesture')) {
+        toast('Failed to start playback', 'error');
+      }
     });
 
     emit('change');
@@ -113,7 +128,6 @@ const Player = (() => {
     emit('change');
   }
 
-  /* ── Events ── */
   const listeners = {};
 
   function on(event, fn) {
@@ -127,20 +141,37 @@ const Player = (() => {
   audio.addEventListener('timeupdate', () => emit('progress'));
   audio.addEventListener('ended', () => next());
   audio.addEventListener('loadedmetadata', () => emit('change'));
+  
+  /* Advanced Error Handler */
   audio.addEventListener('error', () => {
     const err = audio.error;
-    let msg = 'Failed to load audio';
-    if (err?.message?.includes('no supported source') || err?.code === 4) {
-      msg = 'Audio file is missing, corrupted, or the link is broken.';
-    } else if (err?.code === 3) {
-      msg = 'Network error loading audio.';
+    let msg = 'Unknown audio error';
+    
+    if (!currentSong?.file_url) {
+      msg = 'This song has no audio file linked.';
+    } else if (err) {
+      switch (err.code) {
+        case MediaError.MEDIA_ERR_ABORTED:
+          msg = 'Audio playback was aborted.';
+          break;
+        case MediaError.MEDIA_ERR_NETWORK:
+          msg = 'Network error: Cannot reach Supabase storage.';
+          break;
+        case MediaError.MEDIA_ERR_DECODE:
+          msg = 'Audio file is corrupted or format is unsupported.';
+          break;
+        case MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED:
+          msg = 'File missing from storage, or link is broken (404/403).';
+          break;
+      }
     }
+
+    console.error(`[Player Error] Code: ${err?.code}, Message: ${msg}, URL: ${currentSong?.file_url}`);
     toast(msg, 'error');
     isPlaying = false;
     emit('change');
   });
 
-  /* ── Dynamic background glow ── */
   function updateGlow(title) {
     if (!title) return;
     let hash = 0;
@@ -155,5 +186,6 @@ const Player = (() => {
     on,
     get currentSong() { return currentSong; },
     get isPlaying() { return isPlaying; },
+    _prevVol,
   };
 })();
